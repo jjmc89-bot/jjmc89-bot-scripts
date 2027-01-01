@@ -11,15 +11,11 @@ from contextlib import suppress
 from datetime import time, timedelta
 from itertools import chain
 from operator import itemgetter
-from typing import Any, TypedDict, Union
+from typing import Any, TypedDict
 
 import pywikibot
 from pywikibot.bot import _GLOBAL_HELP, ExistingPageBot, SingleSiteBot
 from pywikibot.pagegenerators import PreloadingGenerator
-
-PageDict = dict[
-    Union[str, pywikibot.User], Union[pywikibot.Page, set[pywikibot.Page]]
-]
 
 
 class GroupChange(TypedDict):
@@ -71,13 +67,14 @@ class UserGroupsMassMessageListUpdater(SingleSiteBot, ExistingPageBot):
         page_json = json.loads(
             self.current_page.text, object_pairs_hook=OrderedDict
         )
-        page_dict: PageDict = {">nonusers": set()}
+        users = {}
+        nonusers = set()
 
         # Process the current targets.
         for item in page_json["targets"]:
             page = pywikibot.Page(self.site, item["title"])
             if page.namespace().id not in (2, 3):
-                page_dict[">nonusers"].add(page)
+                nonusers.add(page)
                 continue
             base_page = pywikibot.Page(
                 self.site, re.sub(r"^([^/]+).*", r"\1", page.title())
@@ -111,7 +108,7 @@ class UserGroupsMassMessageListUpdater(SingleSiteBot, ExistingPageBot):
                     pywikibot.log(f"Removed {user}, not in required group")
                     removed_count += 1
                     continue
-            page_dict[user] = page
+            users[user] = page
 
         # Handle group changes.
         for change in self.opt.group_changes:
@@ -120,15 +117,15 @@ class UserGroupsMassMessageListUpdater(SingleSiteBot, ExistingPageBot):
                 page_config.get("add", None)
                 and (page_config["group"] & change["added"])
                 and "bot" not in user.groups()
-                and user not in page_dict
+                and user not in users
             ):
                 pywikibot.log(f"Added {user.title()}")
-                page_dict[user] = user.toggleTalkPage()
+                users[user] = user.toggleTalkPage()
                 added_count += 1
             if page_config.get("remove", None) and (
                 page_config["group"] & change["removed"]
             ):
-                if page_dict.pop(user, None):
+                if users.pop(user, None):
                     pywikibot.log(f"Removed {user.title()}")
                     removed_count += 1
 
@@ -137,9 +134,7 @@ class UserGroupsMassMessageListUpdater(SingleSiteBot, ExistingPageBot):
             new_page_json = OrderedDict()
             new_page_json["description"] = page_json["description"]
             new_page_json["targets"] = []
-            for page in sorted(
-                page_dict.pop(">nonusers") | set(page_dict.values())
-            ):
+            for page in sorted(nonusers | set(users.values())):
                 new_page_json["targets"].append({"title": page.title()})
             text = json.dumps(new_page_json, ensure_ascii=False, indent="\t")
             if added_count + removed_count + renamed_count == 0:
